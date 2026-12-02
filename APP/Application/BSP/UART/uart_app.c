@@ -24,26 +24,24 @@ typedef struct
 } UartPort_t;
 
 static UartPort_t s_port[UART_CH_NUM];
-
-/* 通道号 → 串口句柄。加新串口只改这张表，调用点一行都不用动。
-   UART_MB 暂不绑定：Uart_Init() 会跳过 NULL 项，编译能过、启动不崩。
-   现场确认传感器接哪一路后，在下面补 [UART_MB] = &huartX，并在 CubeMX 里把那一路配成 9600 8N1。 */
 static UART_HandleTypeDef *const s_huart[UART_CH_NUM] =
 {
-	[UART_LOG] = &huart1,
+	[UART1] = &huart1,
 };
 
 /* 该通道要不要启动 DMA 接收。
-   · UART_LOG(USART1) = 1：Modbus 从站的应答要靠这里收，必须开
-   · UART_AT (USART2) = 0：现在只输出日志，没人往里发东西，收就是白占 1KB RAM
-   · UART_MB           = 0：还没绑定 huart
-
-   注意：这两行是「谁能收」的总开关。Modbus 收不到数据时，
+   注意：这两行是「谁能收」的总开关。收不到数据时，
    先确认这里是不是 1，再去查 DMA 和 NVIC —— 顺序反了会白花半小时。 */
 static const uint8_t s_rx_en[UART_CH_NUM] =
 {
-	[UART_LOG] = 1,
+	[UART1] = 1,
 };
+
+int _write(int file, char *ptr, int len)
+{
+    HAL_UART_Transmit(UART_DEBUG, (uint8_t *)ptr, len, 0xffff);
+    return len;
+}
 
 /**
   * 函    数：通道号转端口表项
@@ -82,80 +80,6 @@ static UartPort_t *Uart_Find(UART_HandleTypeDef *huart)
 	}
 	return NULL;
 }
-
-
-#if UART_ECHO_DEBUG
-/**
-  * 函    数：把一段字节按可读形式打到指定串口，一条日志永远占一行
-  * 参    数：port 输出到哪个串口
-  * 参    数：tag  行首标记，如 "[TX" / "[RX"
-  * 参    数：buf  要打印的数据
-  * 参    数：len  数据长度
-  * 返 回 值：无
-  * 注    意：可打印字符原样输出；\r \n 打成两个字符，避免把一条日志拆成好几行；
-  *           其余（0x00、中文、乱码）打成 \xNN。
-  *           内部直接用 HAL_UART_Transmit，不走 Uart_Write，避免日志自己打自己。
-  */
-static void Uart_LogBytes(UART_HandleTypeDef *port, const char *tag,
-                          const uint8_t *buf, uint16_t len)
-{
-	char     out[64];
-	char     head[16];
-	uint16_t k = 0;
-	uint16_t i;
-	uint8_t  c;
-
-	if((port == NULL) || (tag == NULL) || (buf == NULL))
-	{
-		return;
-	}
-
-	/* 行首写成 [RX 42] 这样，长度直接摆在眼前，比原来那个假的 size 有用 */
-	snprintf(head, sizeof(head), "%s %u] ", tag, (unsigned int)len);
-	HAL_UART_Transmit(port, (uint8_t *)head, (uint16_t)strlen(head), UART_TX_TIMEOUT);
-
-	for(i = 0; i < len; i++)
-	{
-		c = buf[i];
-
-		if((c >= 0x20) && (c <= 0x7E))
-		{
-			out[k++] = (char)c;
-		}
-		else if(c == '\r')
-		{
-			out[k++] = '\\';
-			out[k++] = 'r';
-		}
-		else if(c == '\n')
-		{
-			out[k++] = '\\';
-			out[k++] = 'n';
-		}
-		else
-		{
-			out[k++] = '\\';
-			out[k++] = 'x';
-			out[k++] = "0123456789ABCDEF"[c >> 4];
-			out[k++] = "0123456789ABCDEF"[c & 0x0F];
-		}
-
-		/* 最坏一个字节转义成 4 个字符，留 6 字节余量再刷出去 */
-		if(k >= (sizeof(out) - 6))
-		{
-			HAL_UART_Transmit(port, (uint8_t *)out, k, UART_TX_TIMEOUT);
-			k = 0;
-		}
-	}
-
-	if(k > 0)
-	{
-		HAL_UART_Transmit(port, (uint8_t *)out, k, UART_TX_TIMEOUT);
-	}
-
-	HAL_UART_Transmit(port, (uint8_t *)"\r\n", 2, UART_TX_TIMEOUT);
-}
-#endif
 
 /**
   * 函    数：启动（或重启）环形 DMA 接收
@@ -342,7 +266,7 @@ uint16_t Uart_Read(uart_ch_t ch, uint8_t *buf, uint16_t len)
 	   原来那句 printf("buf = %ssize = %u") 有两个毛病：
 	   1) size 打的是 len，永远是调用方传的长度，跟真实收到多少无关；
 	   2) %s 遇到 0x00 就截断，回应里的 \r\n 还会把一条日志拆成好几行。 */
-	Uart_LogBytes(s_huart[UART_ECHO_CH], "[RX", buf, (uint16_t)avail);
+	Printf("[RX", buf, (uint16_t)avail);
 #endif
 
 	return (uint16_t)avail;
@@ -420,13 +344,7 @@ void Uart_Write(uart_ch_t ch, const uint8_t *buf, uint16_t len)
 	huart = s_huart[ch];
 
 #if UART_ECHO_DEBUG
-	/* 往「日志口以外」的串口发东西时，先在日志口复述一遍发出去的内容，
-	   这样 [TX] 和紧随其后的 [RX] 就自然配成一对。
-	   ch != UART_ECHO_CH 这个判断同时挡住了「日志自己打自己」的死递归。 */
-	if(ch != UART_ECHO_CH)
-	{
-		Uart_LogBytes(s_huart[UART_ECHO_CH], "[TX", buf, len);
-	}
+		printf("[TX", buf, len);
 #endif
 
 	HAL_UART_Transmit(huart, (uint8_t *)buf, len, UART_TX_TIMEOUT);

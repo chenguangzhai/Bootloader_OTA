@@ -1,7 +1,53 @@
 #include "board.h"
 #include <stddef.h>         /* NULL */
 #include "stm32f1xx_hal.h"
-#include "main.h"           /* LED_Pin / LED_GPIO_Port，CubeMX 生成的 Label */
+#include "main.h"   
+#include "stdbool.h"         /* bool */
+
+typedef struct
+{
+  GPIO_TypeDef *GPIOx;
+  uint16_t GPIO_Pin;
+  bool  Effective_level;  //有效点平
+} BoardPort_t;
+
+static BoardPort_t s_port[Board_CH_NUM] ={
+  {LED1_GPIO_Port, LED1_Pin, 0},  // LED1
+  {LED2_GPIO_Port, LED2_Pin, 0}  // LED2
+};
+
+/**
+  * 函    数：使GPIO输出高低电平
+  * 参    数：on 1 = 亮，0 = 灭
+  * 参    数：ch GPIO通道
+  * 返 回 值：无
+  * 注    意：无
+  */
+void Board_GPIO_WritePin(Board_ch_t ch, bool on)
+{
+  uint8_t active;
+	if(ch >= Board_CH_NUM)
+	{
+		return;
+	}
+  active = s_port[ch].Effective_level == 1? 1: 0;
+	HAL_GPIO_WritePin(s_port[ch].GPIOx, s_port[ch].GPIO_Pin, (on == active) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
+/**
+  * 函    数：翻转GPIO电平
+  * 参    数：无
+  * 返 回 值：无
+  * 注    意：翻转不用管极性，状态取反就对了。
+  */
+void Board_GPIO_Toggle(Board_ch_t ch)
+{
+	if(ch >= Board_CH_NUM)
+	{
+		return;
+	}
+	HAL_GPIO_TogglePin(s_port[ch].GPIOx, s_port[ch].GPIO_Pin);
+}
 
 /* DWT 只初始化一次。不复位也不会错，只是第一次调用多跑几条指令 */
 static uint8_t s_dwt_ready;
@@ -95,30 +141,6 @@ void Delay_Ms(uint32_t ms)
 		Delay_Us(chunk * 1000U);
 		ms -= chunk;
 	}
-}
-
-/**
-  * 函    数：点亮/熄灭风扇状态指示灯
-  * 参    数：on 1 = 亮，0 = 灭
-  * 返 回 值：无
-  * 注    意：本板 LED 接在 VCC 与 GPIO 之间，低电平点亮，所以要取反。
-  *           极性只在这一个函数里出现 —— 换底板接法反了，改这里一行，
-  *           上面所有调用点（mqtt_client.c 里的风扇状态、心跳闪烁）一个字都不用动。
-  */
-void Led_Fan(uint8_t on)
-{
-	HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, (on == 0U) ? GPIO_PIN_RESET : GPIO_PIN_SET);
-}
-
-/**
-  * 函    数：翻转风扇状态指示灯
-  * 参    数：无
-  * 返 回 值：无
-  * 注    意：翻转不用管极性，状态取反就对了。
-  */
-void Led_Fan_Toggle(void)
-{
-	HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
 }
 
 /**

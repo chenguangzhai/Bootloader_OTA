@@ -23,7 +23,9 @@
 #define OTAW_LOG_EN     1
 
 #if (OTAW_LOG_EN != 0)
-#define OTAW_LOG(...)   Uart_Printf(UART_LOG, __VA_ARGS__)
+/* 新版 uart_app.h 只保留 UART1(USART1) 一个逻辑通道，旧 UART_LOG 枚举已删除。
+   日志仍走同一路串口，仅通道名变更，无副作用。 */
+#define OTAW_LOG(...)   Uart_Printf(UART1, __VA_ARGS__)
 #else
 #define OTAW_LOG(...)   do { } while (0)
 #endif
@@ -132,6 +134,26 @@ int8_t OtaW25q_Init(SPI_HandleTypeDef *hspi, GPIO_TypeDef *cs_port, uint16_t cs_
 
 	OTAW_LOG("[wota] init base=0x%06lX sector=%luB\r\n",
 			 (unsigned long)OTA_W25Q_BASE, (unsigned long)OTA_W25Q_SECTOR);
+
+	/*【本轮新增·诊断】初始化时读 JEDEC ID 并打印。
+	   【为什么改】Boot_Loader_Init()->W25q_Init() 只配 CS、不读 ID，开机那行
+	   "[app] w25q init OK" 证明不了 Flash 在线；新板子 VERIFY FAIL off=1 需要 ID
+	   来区分「没焊/焊反/CS 错/MISO 被拉低」与「写入算法问题」。
+	   【改了什么】紧接 init 日志读 3 个原始字节并打印合成值，期望 EF 40 17；
+	   全 00 多半是 MISO 被拉低/接线错，全 FF 是 MISO 悬空/芯片没响应。
+	   【副作用】多一次 SPI 读事务（微秒级，只读不改 Flash 状态）；OtaW25q_Init
+	   在 CAN 收到 UPDATE_REQ 时会被再次调用（main.c:519），故这行 ID 会打印两次，
+	   属预期行为，不代表重复初始化出错。 */
+	{
+		uint8_t  id[3] = {0U, 0U, 0U};
+		int8_t   id_st = W25q_ReadIdRaw(id);
+		uint32_t jedec = ((uint32_t)id[0] << 16) | ((uint32_t)id[1] << 8) | (uint32_t)id[2];
+
+		OTAW_LOG("[wota] JEDEC ID = %02X %02X %02X (0x%06lX) %s\r\n",
+				 (unsigned int)id[0], (unsigned int)id[1], (unsigned int)id[2],
+				 (unsigned long)jedec,
+				 ((id_st == W25Q_OK) && (jedec == W25Q_JEDEC_ID)) ? "OK" : "BAD");
+	}
 	return OTAW_OK;
 }
 

@@ -216,15 +216,17 @@ int main(void)
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
   Uart_Init();
+	/* 新版 uart_app.h 删除了 UART_LOG/UART_AT 枚举，只保留 UART1(USART1) 一个逻辑通道；
+	   本文件所有日志与 OTA 进度打印统一改走 UART1，物理口/波特率不变，无运行时副作用。 */
 
 	/* 本轮新增：APP 侧串口收 bin -> W25Q64(0x100000)。
-	   必须在 Uart_Init() 之后（日志走 UART_LOG），且在 MX_SPI1_Init() 之后（绑定 SPI1）。
+	   必须在 Uart_Init() 之后（日志走 UART1），且在 MX_SPI1_Init() 之后（绑定 SPI1）。
 	   返回非 0 表示 W25Q64 初始化失败（多半是 ID 读不到 / 片选没生效），打日志但不停机，
 	   后续 Feed 会因未初始化直接报错，便于从日志定位。 */
 	{
 		uint8_t st = Boot_Loader_Init();
 
-		Uart_Printf(UART_LOG, "[app] w25q init %s\r\n", (st == 0U) ? "OK" : "FAIL");
+		Uart_Printf(UART1, "[app] w25q init %s\r\n", (st == 0U) ? "OK" : "FAIL");
 	}
 
 	/* 【阶段 1b】CAN 改为 Normal 真实接收（2026-11-25 改动）
@@ -242,7 +244,7 @@ int main(void)
 
 		if (cr == CANDRV_OK)
 		{
-			Uart_Printf(UART_LOG, "[can] init OK, %lu bps, sample %u.%u%%, %s\r\n",
+			Uart_Printf(UART1, "[can] init OK, %lu bps, sample %u.%u%%, %s\r\n",
 						(unsigned long)CanDrv_ActualBaudrate(),
 						(unsigned int)(CanDrv_ActualSamplePointPermille() / 10U),
 						(unsigned int)(CanDrv_ActualSamplePointPermille() % 10U),
@@ -252,7 +254,7 @@ int main(void)
 			{
 				int8_t sr = CanDrv_SelfTest();
 
-				Uart_Printf(UART_LOG, "[can] loopback self-test %s (tx=%lu ovf=%lu err=%lu bof=%lu)\r\n",
+				Uart_Printf(UART1, "[can] loopback self-test %s (tx=%lu ovf=%lu err=%lu bof=%lu)\r\n",
 							(sr == CANDRV_OK) ? "PASS" : "FAIL",
 							(unsigned long)CanDrv_TxOkCount(),
 							(unsigned long)CanDrv_RxOverflowCount(),
@@ -267,14 +269,14 @@ int main(void)
 				   2026-11-25 21:2x：Mode 已回到 NORMAL，但这里保留按 SILM 位动态取名的写法
 				   （CanDrv_GetMode() 只看 LBKM 位，区分不了 SILENT/NORMAL），
 				   这样以后再做单侧 SILENT 判别时，串口能一眼看出烧的是哪一版。 */
-				Uart_Printf(UART_LOG, "[can] %s mode: 接收就绪，等待上位机 0x%03X\r\n",
+				Uart_Printf(UART1, "[can] %s mode: 接收就绪，等待上位机 0x%03X\r\n",
 							((hcan.Init.Mode & CAN_BTR_SILM) != 0U) ? "silent" : "normal",
 							(unsigned int)CANDRV_ID_REQ);
 			}
 		}
 		else
 		{
-			Uart_Printf(UART_LOG, "[can] init FAIL code=%d\r\n", (int)cr);
+			Uart_Printf(UART1, "[can] init FAIL code=%d\r\n", (int)cr);
 		}
 	}
 
@@ -296,7 +298,7 @@ int main(void)
 			/* 备份当前固件：长度用标志里的（Boot 搬运时写的就是这份固件的长度） */
 			int8_t br = OtaBackup_SaveFromFlash(0x08005000UL, flag.length);
 
-			Uart_Printf(UART_LOG, "[app] backup current fw %s (%luB)\r\n",
+			Uart_Printf(UART1, "[app] backup current fw %s (%luB)\r\n",
 						(br == OTA_BAK_OK) ? "OK" : "FAIL (no rollback next time)",
 						(unsigned long)flag.length);
 		}
@@ -306,7 +308,7 @@ int main(void)
 		{
 			int8_t r = OtaFlag_Erase();
 
-			Uart_Printf(UART_LOG, "[app] update confirmed, flag %s\r\n",
+			Uart_Printf(UART1, "[app] update confirmed, flag %s\r\n",
 						(r == OTA_FLAG_OK) ? "erased" : "erase FAIL (will reapply)");
 		}
 	}
@@ -328,8 +330,8 @@ int main(void)
 		   约 87ms 就被灌满 —— 必溢出丢字节，bin 写进 W25Q 就是残缺的。 */
 		if (Timer_Expired(&s_led_t, 500U))
 		{
-			Led_Fan_Toggle();
-			// Led_Fan(1);
+			Board_GPIO_Toggle(LED1);
+			Board_GPIO_Toggle(LED2);
 		}
 
 		/* ---------- 串口喂数（阶段 2 起受会话状态控制） ----------
@@ -349,7 +351,7 @@ int main(void)
 		sum += len;
 		if (len > 0)
 		{
-			Uart_Printf(UART_LOG, "receive: %d  sum: %lu\r\n", len, sum);
+			Uart_Printf(UART1, "receive: %d  sum: %lu\r\n", len, sum);
 		}
 
 		/* ---------- KEY1：按键查询"上位机有没有新程序"（阶段 1） ----------
@@ -387,7 +389,7 @@ int main(void)
 					s_ota_st = OTA_CAN_ST_WAIT_REPLY;
 				}
 
-				Uart_Printf(UART_LOG, "[can] query %s (id=0x%03lX)\r\n",
+				Uart_Printf(UART1, "[can] query %s (id=0x%03lX)\r\n",
 							(sr == CANDRV_OK) ? "sent" : "FAIL",
 							(unsigned long)CANDRV_ID_RSP);
 			}
@@ -425,11 +427,11 @@ int main(void)
 
 				if(hs != OTA_BAK_OK)
 				{
-					Uart_Printf(UART_LOG, "[app] KEY2 rollback: no valid backup (%d), ignored\r\n", (int)hs);
+					Uart_Printf(UART1, "[app] KEY2 rollback: no valid backup (%d), ignored\r\n", (int)hs);
 				}
 				else if(OtaBackup_VerifyData(&hdr) != 1)
 				{
-					Uart_Printf(UART_LOG, "[app] KEY2 rollback: backup CRC BAD, ignored\r\n");
+					Uart_Printf(UART1, "[app] KEY2 rollback: backup CRC BAD, ignored\r\n");
 				}
 				else
 				{
@@ -437,7 +439,7 @@ int main(void)
 					   这里填对是为了让标志自检自洽，日志也能对上备份固件。 */
 					int8_t ws = OtaFlag_Write(hdr.length, hdr.crc32, OTA_FLAG_APPLIED);
 
-					Uart_Printf(UART_LOG, "[app] KEY2 rollback: flag APPLIED %s, reset...\r\n",
+					Uart_Printf(UART1, "[app] KEY2 rollback: flag APPLIED %s, reset...\r\n",
 								(ws == OTA_FLAG_OK) ? "OK" : "FAIL");
 					if(ws == OTA_FLAG_OK)
 					{
@@ -471,7 +473,7 @@ int main(void)
 					uint8_t  req[8];
 					int8_t   sr;
 
-					Uart_Printf(UART_LOG, "[can] reply %s len=%luB crc=0x%08lX\r\n",
+					Uart_Printf(UART1, "[can] reply %s len=%luB crc=0x%08lX\r\n",
 								(f.data[1] != 0U) ? "YES" : "NO",
 								(unsigned long)len, (unsigned long)crc);
 
@@ -484,13 +486,13 @@ int main(void)
 					/* 长度闸门：0 或超出 App 区都不接收，防止 CRC 越界读/写爆 W25Q */
 					if((len == 0U) || (len > OTA_CAN_APP_MAX))
 					{
-						Uart_Printf(UART_LOG, "[ota] reply 长度非法 %luB，忽略\r\n", (unsigned long)len);
+						Uart_Printf(UART1, "[ota] reply 长度非法 %luB，忽略\r\n", (unsigned long)len);
 						continue;
 					}
 					/* 去重：槽里这份若就是当前在跑的固件，不必下载 */
 					if(OtaCan_IsCurrentFw(len, crc) != 0U)
 					{
-						Uart_Printf(UART_LOG, "[ota] 已是当前固件，跳过下载\r\n");
+						Uart_Printf(UART1, "[ota] 已是当前固件，跳过下载\r\n");
 						continue;
 					}
 
@@ -506,7 +508,7 @@ int main(void)
 					sr = CanDrv_Send(CANDRV_ID_RSP, req, (uint8_t)sizeof(req), OTA_CAN_QUERY_TIMEOUT_MS);
 					if(sr != CANDRV_OK)
 					{
-						Uart_Printf(UART_LOG, "[ota] UPDATE_REQ 发送 FAIL=%d\r\n", (int)sr);
+						Uart_Printf(UART1, "[ota] UPDATE_REQ 发送 FAIL=%d\r\n", (int)sr);
 						continue;
 					}
 
@@ -525,7 +527,7 @@ int main(void)
 					s_ota_write_err   = OTAW_OK;
 					s_ota_st          = OTA_CAN_ST_RECEIVING;
 
-					Uart_Printf(UART_LOG, "[ota] 开始 CAN 接收 %luB / %u 帧\r\n",
+					Uart_Printf(UART1, "[ota] 开始 CAN 接收 %luB / %u 帧\r\n",
 								(unsigned long)len, (unsigned int)s_ota_expect_frame);
 				}
 				/* DATA：B1B2=seq，B3~B7=5 字节数据。只在 RECEIVING 态处理。 */
@@ -542,7 +544,7 @@ int main(void)
 					   C8T6 不实现重传（当前流程靠上位机重跑一轮），只保证不把错数据写进 Flash。 */
 					if(seq != s_ota_expect_seq)
 					{
-						Uart_Printf(UART_LOG, "[ota] seq 错：期望 %u 收到 %u，放弃\r\n",
+						Uart_Printf(UART1, "[ota] seq 错：期望 %u 收到 %u，放弃\r\n",
 									(unsigned int)s_ota_expect_seq, (unsigned int)seq);
 						OtaCan_SendAck(s_ota_expect_seq, 1U);
 						s_ota_st = OTA_CAN_ST_IDLE;
@@ -551,7 +553,7 @@ int main(void)
 					/* 防御：块缓冲固定 16*5=80B，块满必须已回 ACK 并清零，不该越界 */
 					if((off + OTA_CAN_DATA_BYTES) > sizeof(s_ota_block))
 					{
-						Uart_Printf(UART_LOG, "[ota] 块缓冲越界，放弃\r\n");
+						Uart_Printf(UART1, "[ota] 块缓冲越界，放弃\r\n");
 						OtaCan_SendAck(s_ota_expect_seq, 1U);
 						s_ota_st = OTA_CAN_ST_IDLE;
 						continue;
@@ -586,7 +588,7 @@ int main(void)
 							}
 							if((fed > 0U) && (OtaW25q_Feed(s_ota_block, fed) != OTAW_OK))
 							{
-								Uart_Printf(UART_LOG, "[ota] 尾块写入 FAIL，放弃\r\n");
+								Uart_Printf(UART1, "[ota] 尾块写入 FAIL，放弃\r\n");
 								OtaCan_SendAck((uint16_t)(s_ota_expect_seq - 1U), 1U);
 								s_ota_st = OTA_CAN_ST_IDLE;
 								continue;
@@ -599,7 +601,7 @@ int main(void)
 						/* ACK 的 seq = 最后一帧的序号 = expect_seq-1。上位机按这个值校验，
 						   若错填 expect_seq（帧数），它会判成"上一块的迟到 ACK"而中止。 */
 						OtaCan_SendAck((uint16_t)(s_ota_expect_seq - 1U), (fr == 0U) ? 0U : 1U);
-						Uart_Printf(UART_LOG, "[ota] 收齐 %u 帧，Finish=%d，total=%luB\r\n",
+						Uart_Printf(UART1, "[ota] 收齐 %u 帧，Finish=%d，total=%luB\r\n",
 									(unsigned int)s_ota_expect_seq, (int)fr,
 									(unsigned long)OtaW25q_Total());
 						s_ota_block_cnt = 0U;
@@ -613,7 +615,7 @@ int main(void)
 						if(wr != OTAW_OK)
 						{
 							s_ota_write_err = (uint8_t)wr;
-							Uart_Printf(UART_LOG, "[ota] W25Q 写入 FAIL=%d，放弃\r\n", (int)wr);
+							Uart_Printf(UART1, "[ota] W25Q 写入 FAIL=%d，放弃\r\n", (int)wr);
 							OtaCan_SendAck(s_ota_expect_seq, 1U);
 							s_ota_st = OTA_CAN_ST_IDLE;
 							continue;
@@ -630,7 +632,7 @@ int main(void)
 		if((s_ota_st == OTA_CAN_ST_RECEIVING) &&
 		   (Timer_Timeout(&s_ota_last_frame_ms, OTA_CAN_RCV_TIMEOUT_MS) != 0U))
 		{
-			Uart_Printf(UART_LOG, "[ota] 接收超时，got=%u/%u 帧，放弃\r\n",
+			Uart_Printf(UART1, "[ota] 接收超时，got=%u/%u 帧，放弃\r\n",
 						(unsigned int)s_ota_expect_seq, (unsigned int)s_ota_expect_frame);
 			s_ota_st = OTA_CAN_ST_IDLE;
 		}

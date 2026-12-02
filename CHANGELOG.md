@@ -1,5 +1,70 @@
 # 变更日志
 
+## 2026-11-29 16:18 — APP 初始化时读 W25Q JEDEC ID 并打印
+
+### 问题（如有）
+
+用户新板 OTA 出现 `VERIFY FAIL off=1 / err=-5`，但开机 `[app] w25q init OK` 只来自
+`W25q_Init()`（仅配置 CS，不读 ID），证明不了 Flash 真的在线。新板原理图经核对接线全对
+（CS=PB0、SPI1 PA5/6/7、VCC=3V3 对 W25Q64 是正确电压，与 TJA1044 的 5V 要求不同），
+因此需要开机打印 JEDEC ID 来区分「芯片没焊/焊反/MISO 被拉低」与「写入算法问题」。
+
+### 改动
+
+- `APP/Application/BSP/OTA/ota_w25q.c::OtaW25q_Init` — 紧接 `[wota] init` 日志后新增
+  读 ID 打印：调 `W25q_ReadIdRaw()` 取 3 个原始字节，合成 24 位值与 `W25Q_JEDEC_ID`
+  (0xEF4017) 比较，打印 `EF 40 17 (0xEF4017) OK` 或 `BAD`。全 00 指向 MISO 拉低/接线错，
+  全 FF 指向 MISO 悬空/芯片没响应。副作用：多一次 SPI 读事务（微秒级、只读不改 Flash 状态）；
+  `OtaW25q_Init` 在 CAN 收到 UPDATE_REQ 时会被再次调用（main.c:519），故 ID 行会打印两次，
+  属预期，不代表重复初始化出错。
+- 未改 `main.c`（`ota_w25q.h` 已 include `w25q.h`，无需增加头文件包含）。
+- 验证：`python Tools/verify_build.py APP` → 35 文件零错误、链接 rc=0。未生成 bin，未上板。
+
+## 2026-11-28 19:08 — APP 适配新版 Board/UART API，修复编译报错
+
+### 问题（如有）
+
+用户把 APP 的 Board/UART 换成新版：新 `uart_app.h` 删除 `UART_LOG/UART_AT/UART_MB` 枚举，
+只保留 `UART1`；新 `board.h` 删除 `Led_Fan/Led_Fan_Toggle`，改为 `Board_GPIO_WritePin/Toggle(LED1/LED2)`。
+旧调用点未同步，全量编译 35 文件报 2 处失败：`ota_w25q.c` 与 `main.c` 的 `UART_LOG` 未声明、
+`main.c` 的 `Led_Fan_Toggle` 隐式声明。增量日志只显示 3 个文件，漏掉了 main.c 的一处错误，
+因此改用 `Tools/verify_build.py APP` 做全量编译定位。
+
+### 改动
+
+- `APP/Application/BSP/OTA/ota_w25q.c::OTAW_LOG` — `Uart_Printf(UART_LOG, ...)` 改为
+  `Uart_Printf(UART1, ...)`；注释说明通道改名、物理串口不变。
+- `APP/Core/Src/main.c::main` — 全文 23 处 `UART_LOG` 统一改为 `UART1`（日志与 OTA 进度，
+  物理口/波特率不变）；`Led_Fan_Toggle()` 改为 `Board_GPIO_Toggle(LED1)`，经用户确认选 PB12。
+  副作用：心跳灯从 PC13 换到 PB12，上板需确认可见。
+- 验证：`python Tools/verify_build.py APP` → 35 文件零错误，链接 rc=0。未生成 bin，未上板。
+- 备注（19:16 更新）：新版 `uart_app.c` 的 `s_rx_en[UART1]` 起先是 0，串口 DMA 接收默认关闭；
+  **用户已于 19:16 自行改为 1**，串口收 bin 路径恢复。已确认接收链路完整：
+  `usart.c::HAL_UART_MspInit` 配了 USART1_RX 的 DMA1_Channel5（循环模式 + `__HAL_LINKDMA`），
+  `dma.c::MX_DMA_Init` 使能 DMA1_Channel5 中断，`stm32f1xx_it.c` 两个 IRQ handler 都在。
+  19:16 复跑 `verify_build.py APP` → 35 文件零错误、链接 rc=0。未生成 bin、未上板。
+
+## 2026-11-28 16:15 — Recieve(Bootloader) 侧 CAN_STB(PB7) 拉低，适配新板 TJA1044GT/3Z
+
+### 问题（如有）
+
+用户换板后 C8T6 侧 `[can] query FAIL (id=0x581)`、ZET6 侧收不到 0x581 查询帧。
+查证 NXP 数据手册确认 TJA1044GT/3Z 的 STB 极性：低=Normal、高=Standby（与 TJA1050 相同）。
+APP 侧早在 2026-11-25 17:59 已把 PB7 拉低（日志里 `normal mode: 接收就绪` 一行即该次改动加入），
+但 **Recieve（Bootloader）侧 `gpio.c` 仍把 PB7 置高**——Bootloader 运行期间收发器一直 Standby，
+总线被偏置到地。
+
+### 改动
+
+- `Recieve/Core/Src/gpio.c::MX_GPIO_Init` — 把 `CAN_STB_Pin` 从
+  `HAL_GPIO_WritePin(GPIOB, W25Q_CS_Pin|CAN_STB_Pin, GPIO_PIN_SET)` 里拆出，
+  单独 `HAL_GPIO_WritePin(CAN_STB_GPIO_Port, CAN_STB_Pin, GPIO_PIN_RESET)`。
+- `Recieve/Recieve.ioc::PB7.PinState` — `GPIO_PIN_SET` → `GPIO_PIN_RESET`。
+  改在 .ioc 里而不是只改 gpio.c，CubeMX 重新生成时才会保持低电平。
+- 副作用：Bootloader 阶段 TJA1044 常开，多耗几 mA；换回旧板/旧收发器时不影响
+  （STB 极性相同）。
+- 验证：`python Tools/verify_build.py Recieve` → 35 文件零错误，链接 rc=0。未生成 bin，未上板。
+
 ## 2026-11-22 13:52 — 在 Recieve 工程新增 W25Q64 SPI Flash 驱动
 
 ### 问题（如有）
@@ -2599,3 +2664,41 @@ OTA 全链路已实机验证完毕、源码为发布态，但仓库里仍留着�
 - 验证：APP 35 文件 FAIL 0 / LINK rc=0；Recieve 35 文件 FAIL 0 / LINK rc=0。
   Recieve 的 `build/Debug/compile_commands.json` 里有 1 条指向已删 `w25q_test.c` 的陈旧条目，
   已手工剔除（该文件在 `build/` 下、不进版本库，EIDE 下次构建会自动重建）。**未生成 bin**（用户自编译）。
+
+## 2026-12-02 17:40 — 将 ZET6 上位机工程移植到 C8T6（板 B）
+
+### 问题（如有）
+
+硬件改为两块同款 C8T6 做 OTA，原 ZET6 上位机板退役。此前 `host_computer_C8T6/` 只是 `APP/`
+的逐字节副本（下位机角色，未被 git 跟踪），需要改成真正的上位机：串口收 bin → W25Q 槽 A →
+CAN 查询应答 → 分帧下发。`双C8T6_改造方案.md` 是 11-26 21:15 的方案稿，ZET6 之后又加了
+空闲自动收尾与读回 CRC 修复，故本轮以当前源码为准。
+
+### 改动
+
+- `host_computer_C8T6/Application/**` — 整棵替换为 `host_computer_ZET6/Application/**`：
+  保留 ZET6 的槽 A 头部/数据布局（`ota_app.*`、`ota_slot.*`、`ota_param.*`、`ota_log.*`）、
+  `crc32.*`（含 `Crc32_Update`）、`w25q.*`、上位机方向 `can_drv.*`（收 0x581 / 发 0x601）
+  与 `uart_app.*`（`UART_LOG` 通道）。删掉 APP 专属的 `ota_w25q.*`（0x100000 起、无槽头）、
+  `ota_backup.*`、`ota_flag.*` —— 板 B 独占 64KB，无 Boot、无备份回滚。
+- `host_computer_C8T6/Core/Src/main.c` — 用 ZET6 上位机主循环替换 APP 下位机主循环（按键查询、
+  回滚、Boot 标志逻辑全部移除）。`W25q_Init()` 片选由 `W25Q128_CS_*`(PA4) 改为
+  `W25Q_CS_*`(PB0)，并加移植说明注释：沿用 PA4 会读不到 ID，槽 A 永远无效。
+- `host_computer_C8T6/Core/Inc/main.h` — 清理遗留的 PA0 LED 注释，改成说明本工程是上位机板 B、
+  片选 PB0、不可恢复 ZET6 的 PA4 别名（仅注释，无运行时影响）。
+- `host_computer_C8T6/.eide/eide.yml` — 工程名 `APP` → `host_computer_C8T6`；
+  `STM32F103xB`、`startup_stm32f103xb.s`、64K/20K 链接脚本保持 C8T6 骨架不变。
+- `host_computer_C8T6/host_computer_C8T6.ioc` — `ProjectManager.ProjectName` 由 `APP` 改为
+  `host_computer_C8T6`；CAN 125k（PSC=16）、PB8/PB9、PB7(STB) 低、SPI1/PA5~PA7、USART1 均沿用。
+
+### 副作用与注意
+
+- CAN 三处仍须同步：`.ioc CAN.Prescaler=16` / `can.c Prescaler=16` / `can_drv.h
+  CANDRV_EXPECT_BAUD=125000`。上位机 `can_drv.c` 过滤 0x581，不可换成 APP 那份（过滤 0x601）。
+- 串口沿用 USART1（PA9/PA10，115200）与 `UART_LOG` 枚举；若板 B 实际接 USART2，只需改 `.ioc`、
+  `uart_app.c::s_huart[]` 绑定与中断入口。
+- 保留 ZET6 主循环里的空闲自动收尾与 `s_tail_seen` 互斥：串口助手不认 `[recv] 就绪`，
+  不发 `OTAE` 尾部，靠 2 秒空闲写槽头；去掉它会让 CAN 查询永远回 NO。
+- 验证：`python Tools/verify_build.py host_computer_C8T6` → 38 文件 FAIL 0 / LINK rc=0；
+  `verify.elf` text 23596B + data 96B / bss 8560B，64KB Flash 与 20KB RAM 均够。
+  **未生成 bin**（用户自编译）。本次仅编译验证，尚未上板，CAN 物理层需实机确认。

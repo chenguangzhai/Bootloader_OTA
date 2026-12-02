@@ -74,8 +74,8 @@ void Error_Handler(void);
 /* 补回 LED 引脚宏：board.c 的 Led_Fan()/Led_Fan_Toggle() 依赖这两个名字。
    引脚值与参考 Recieve 工程一致（PA0），gpio.c 已把 PA0 配成推挽输出。
    放在 USER 块内，CubeMX 重新生成 main.h 时不会被覆盖。 */
-#define LED_Pin           GPIO_PIN_0
-#define LED_GPIO_Port     GPIOA
+#define LED_Pin           GPIO_PIN_13
+#define LED_GPIO_Port     GPIOC
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

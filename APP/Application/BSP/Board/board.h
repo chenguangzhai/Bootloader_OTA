@@ -13,6 +13,17 @@
 #define __BOARD_H
 
 #include <stdint.h>
+#include "stdbool.h"         /* bool */
+
+typedef enum
+{
+	LED1 = 0,
+	LED2 = 1,
+	Board_CH_NUM			/* 通道总数，必须放最后 */
+} Board_ch_t;
+
+void Board_GPIO_WritePin(Board_ch_t ch, bool on);
+void Board_GPIO_Toggle(Board_ch_t ch);
 
 /* 一、节拍：判超时、算间隔统一用这个，差值法，不怕回绕 */
 uint32_t Board_Millis(void);
@@ -20,10 +31,6 @@ uint32_t Board_Millis(void);
 /* 二、延时：基于 DWT 周期计数器，中断里也能用（但别在中断里长延时） */
 void Delay_Ms(uint32_t ms);
 void Delay_Us(uint32_t us);
-
-/* 三、指示灯：on=1 表示「亮」，高低电平由 board.c 内部换算 */
-void Led_Fan(uint8_t on);
-void Led_Fan_Toggle(void);
 
 /* 四、非阻塞定时：主循环每圈调一次，到点才返回 1，不睡、不占 CPU
  *

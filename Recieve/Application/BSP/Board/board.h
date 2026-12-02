@@ -13,6 +13,16 @@
 #define __BOARD_H
 
 #include <stdint.h>
+#include "stdbool.h"         /* bool */
+
+typedef enum
+{
+	LED1 = 0,
+	LED2 = 1,
+	Board_CH_NUM			/* 通道总数，必须放最后 */
+} Board_ch_t;
+
+void Board_GPIO_WritePin(Board_ch_t ch, bool on);
 
 /* 一、节拍：判超时、算间隔统一用这个，差值法，不怕回绕 */
 uint32_t Board_Millis(void);
@@ -22,6 +32,7 @@ void Delay_Ms(uint32_t ms);
 void Delay_Us(uint32_t us);
 
 /* 三、指示灯：on=1 表示「亮」，高低电平由 board.c 内部换算 */
+// #define Led_Fan(on) HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, (on == 0U) ? GPIO_PIN_RESET : GPIO_PIN_SET)
 void Led_Fan(uint8_t on);
 void Led_Fan_Toggle(void);
 

@@ -60,7 +60,7 @@ int8_t Boot_Loader_Finish(void)
 	if (r != OTAW_OK)
 	{
 		s_write_err = r;
-		Uart_Printf(UART_LOG, "[wota] FINISH FAIL err=%d bad_off=%lu\r\n",
+		printf("[wota] FINISH FAIL err=%d bad_off=%lu\r\n",
 					(int)r, (unsigned long)OtaW25q_BadOffset());
 	}
 	else
@@ -82,7 +82,7 @@ uint16_t Boot_Loader_Getlen(void)
 		return 0U;
 	}
 
-	rx_len = Uart_Read(UART_LOG, s_rx, sizeof(s_rx));
+	rx_len = Uart_Read(UART1, s_rx, sizeof(s_rx));
 
 	if (rx_len > 0U)
 	{
@@ -95,7 +95,7 @@ uint16_t Boot_Loader_Getlen(void)
 			if (r != OTAW_OK)
 			{
 				s_write_err = r;
-				Uart_Printf(UART_LOG, "[wota] WRITE FAIL err=%d total=%lu\r\n",
+				printf("[wota] WRITE FAIL err=%d total=%lu\r\n",
 							(int)r, (unsigned long)OtaW25q_Total());
 			}
 		}

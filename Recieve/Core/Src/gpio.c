@@ -50,7 +50,13 @@ void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, W25Q_CS_Pin|CAN_STB_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOB, W25Q_CS_Pin, GPIO_PIN_SET);
+
+  /* 2026-11-28：CAN_STB(PB7) 从置高改为置低。
+     TJA1044GT/3Z 的 STB 低电平 = Normal（可收发），高电平 = Standby（收发器关闭、
+     总线偏置到地）。新板子用 TJA1044 且 STB 接在 PB7，置高会让整条 CAN 链路收不到帧。
+     .ioc 里 PB7.PinState 已同步改为 GPIO_PIN_RESET，CubeMX 重新生成不会写回高电平。 */
+  HAL_GPIO_WritePin(CAN_STB_GPIO_Port, CAN_STB_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOB, LED1_Pin|LED2_Pin, GPIO_PIN_RESET);
