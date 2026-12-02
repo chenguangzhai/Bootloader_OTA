@@ -2702,3 +2702,23 @@ CAN 查询应答 → 分帧下发。`双C8T6_改造方案.md` 是 11-26 21:15 �
 - 验证：`python Tools/verify_build.py host_computer_C8T6` → 38 文件 FAIL 0 / LINK rc=0；
   `verify.elf` text 23596B + data 96B / bss 8560B，64KB Flash 与 20KB RAM 均够。
   **未生成 bin**（用户自编译）。本次仅编译验证，尚未上板，CAN 物理层需实机确认。
+
+## 2026-12-02 18:36 — README 增加系统架构图
+
+### 问题（如有）
+
+README 只有文字版 OTA 流程，缺少一张能总览「板 B 收固件 → CAN 下发 → 下位机落盘 → Boot 搬运」
+的架构图；仓库内原本也没有任何图片资源。
+
+### 改动
+
+- `README.md` — 在简介后新增「系统架构」章节，内嵌 Mermaid `flowchart TB`：三个 subgraph
+  分别画上位机板 B（串口收 bin → W25Q 槽 A → CAN 分帧）、CAN 总线（125k NORMAL、
+  `0x601/0x581` 双向 ID、`0x10~0x14` 五个操作码）、下位机（APP 收帧落盘 → UPDATE FLAG →
+  Boot 搬运跳转），并附端到端实机数据（25632B / 5127 帧 / CRC `0x75B92202`）。
+
+### 副作用与注意
+
+- 用 Mermaid 而非 PNG：GitHub 原生渲染、纯文本可 diff、无外链失效风险；其余 README 内容未动。
+- 图只描述当前双 C8T6 链路；README 工程结构表里 `host_computer_ZET6/` 与「双 C8T6 方案未实施」
+  是旧表述，本次按「没明确要求不改」的约定未改，留给后续确认。

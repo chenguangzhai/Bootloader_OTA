@@ -3,6 +3,42 @@
 完整的 STM32F103C8T6 两级 OTA 方案：上位机经 CAN 下发固件，下位机写入外部 W25Q64，
 Boot 搬运到片内并支持失败回滚。**全链路已实机验证通过**（握手、去重、分帧下发、落盘、搬运、确认、人工回滚、崩溃自动回滚）。
 
+## 系统架构
+
+当前硬件为两块同款 C8T6：板 B 作上位机（串口收固件、写外部 Flash、经 CAN 下发），
+下位机负责接收落盘，复位后由 Boot 搬运到片内并跳转。全链路于 2026-12-02 端到端实机跑通
+（固件 25632B / 5127 帧 / CRC32 `0x75B92202` 四次一致）。
+
+```mermaid
+flowchart TB
+    subgraph HOST["上位机板 B — host_computer_C8T6 (0x08000000)"]
+        direction TB
+        A["串口收固件 bin<br/>USART1 · 115200"]
+        B["外部 W25Q64 槽 A<br/>头 4KB + 数据区 · CS=PB0"]
+        C["CAN 查询应答 / 分帧下发<br/>DATA 0x13 · 5B/帧 · 16帧一块 ACK"]
+        A --> B --> C
+    end
+
+    subgraph BUS["CAN 总线 · 125 kbit/s NORMAL"]
+        D["上位机 发 0x601 / 收 0x581<br/>QUERY 0x10 · REPLY 0x11<br/>UPDATE_REQ 0x12 · DATA 0x13 · ACK 0x14"]
+    end
+
+    subgraph DEV["下位机 — APP (0x08005000) + Boot (0x08000000)"]
+        direction TB
+        E["APP 按键发起查询 / CRC 去重"]
+        F["收帧写外部 W25Q 0x100000<br/>扇区校验 + CRC32 比对"]
+        G["置 UPDATE FLAG → 复位"]
+        H["Boot 搬运 0x100000 → 0x08005000<br/>校验后跳转新 App"]
+        E --> F --> G --> H
+    end
+
+    C <-->|"0x601 / 0x581"| D
+    D <--> E
+```
+
+图中 CAN 段标注了双向 ID 与 5 个操作码；上位机槽 A 布局沿袭 ZET6 版本，
+下位机落盘从 `0x100000` 起，两套地址互不冲突。
+
 ## 工程结构
 
 | 目录 | 角色 | 说明 |
